@@ -26,12 +26,11 @@ services:
       VBW_ASYNC_INDEXING: '1'
     ports: ['127.0.0.1:8000:8000']
     volumes: &service_volumes
-      - ../.ai-model:/app/models:ro
       - vbw_media:/app/media
     depends_on: &healthy_services
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
-    command: [sh, -c, 'python manage.py migrate && exec waitress-serve --listen=0.0.0.0:8000 config.wsgi:application']
+    command: [sh, -c, 'python manage.py migrate && exec waitress-serve --threads=${WAITRESS_THREADS:-4} --listen=0.0.0.0:8000 config.wsgi:application']
   worker:
     build: .
     restart: unless-stopped

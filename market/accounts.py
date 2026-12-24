@@ -14,18 +14,18 @@ from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.views.decorators.csrf import csrf_protect
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from .models import Profile
+from .throttles import OtpThrottle, EmailChangeThrottle, PasswordResetThrottle
 
 def send_verification(user):
     token=signing.dumps({'id':user.pk,'email':user.email},salt='vbw.verify')
     url=f'{settings.PUBLIC_APP_URL}/#verify/{quote(token,safe="")}'
     send_mail('Verify your View By World email',f'Confirm your email: {url}',settings.DEFAULT_FROM_EMAIL,[user.email],fail_silently=True)
 
-LOGIN_OTP_SESSION_KEY='login_email_otp'
 LOGIN_OTP_TTL=300
 LOGIN_OTP_RESEND_WAIT=45
 LOGIN_OTP_MAX_ATTEMPTS=5
@@ -37,52 +37,8 @@ def _email_hint(email):
     local,separator,domain=email.partition('@')
     return (local[:1]+'***'+separator+domain) if separator else 'your email address'
 
-def issue_login_otp(request,user,resend=False):
-    now=int(time.time())
-    pending=request.session.get(LOGIN_OTP_SESSION_KEY) if resend else None
-    if resend:
-        if not pending or pending.get('user_id')!=user.pk:raise ValidationError({'detail':'Start signing in again to request a new code.'})
-        remaining=LOGIN_OTP_RESEND_WAIT-(now-pending.get('sent_at',0))
-        if remaining>0:raise ValidationError({'detail':f'Please wait {remaining} seconds before requesting another code.'})
-        challenge=pending['challenge']
-    else:
-        pending=request.session.get(LOGIN_OTP_SESSION_KEY)
-        if pending and pending.get('user_id')==user.pk and pending.get('expires_at',0)>now:
-            profile=getattr(user,'profile',None)
-            return {'otp_required':True,'email_hint':_email_hint(user.email),'totp_required':bool(profile and profile.totp_secret),'expires_in':max(0,pending['expires_at']-now),'resend_after':max(0,LOGIN_OTP_RESEND_WAIT-(now-pending.get('sent_at',0)))}
-        challenge=secrets.token_urlsafe(24)
-    code=f'{secrets.randbelow(1_000_000):06d}'
-    try:
-        sent=send_mail('Your View By World sign-in code',f'Your sign-in code is {code}. It expires in 5 minutes. If you did not request it, you can ignore this email.',settings.DEFAULT_FROM_EMAIL,[user.email],fail_silently=False)
-    except Exception as exc:
-        raise ValidationError({'detail':'We could not send the sign-in code. Please try again shortly.'}) from exc
-    if not sent:raise ValidationError({'detail':'We could not send the sign-in code. Please try again shortly.'})
-    request.session[LOGIN_OTP_SESSION_KEY]={'user_id':user.pk,'challenge':challenge,'digest':_login_otp_digest(challenge,code),'expires_at':now+LOGIN_OTP_TTL,'sent_at':now,'attempts':0}
-    request.session.set_expiry(LOGIN_OTP_TTL*2)
-    profile=getattr(user,'profile',None)
-    return {'otp_required':True,'email_hint':_email_hint(user.email),'totp_required':bool(profile and profile.totp_secret),'expires_in':LOGIN_OTP_TTL,'resend_after':LOGIN_OTP_RESEND_WAIT}
-
-def verify_login_otp(request,user,code):
-    pending=request.session.get(LOGIN_OTP_SESSION_KEY)
-    if not pending or pending.get('user_id')!=user.pk:raise ValidationError({'email_otp':'Sign-in code expired. Sign in again to request a new one.'})
-    if int(time.time())>pending.get('expires_at',0):
-        request.session.pop(LOGIN_OTP_SESSION_KEY,None)
-        raise ValidationError({'email_otp':'Sign-in code expired. Sign in again to request a new one.'})
-    if pending.get('attempts',0)>=LOGIN_OTP_MAX_ATTEMPTS:
-        request.session.pop(LOGIN_OTP_SESSION_KEY,None)
-        raise ValidationError({'email_otp':'Too many incorrect codes. Sign in again to request a new one.'})
-    valid=isinstance(code,str) and len(code)==6 and code.isdigit() and hmac.compare_digest(pending.get('digest',''),_login_otp_digest(pending['challenge'],code))
-    if not valid:
-        pending['attempts']=pending.get('attempts',0)+1
-        if pending['attempts']>=LOGIN_OTP_MAX_ATTEMPTS:request.session.pop(LOGIN_OTP_SESSION_KEY,None)
-        else:request.session[LOGIN_OTP_SESSION_KEY]=pending
-        raise ValidationError({'email_otp':'Enter the six-digit code sent to your email.'})
-    Profile.objects.filter(user=user,email_verified=False).update(email_verified=True)
-
-def complete_login_otp(request):
-    request.session.pop(LOGIN_OTP_SESSION_KEY,None)
-
 REGISTRATION_OTP_SESSION_KEY='registration_email_otp'
+EMAIL_CHANGE_OTP_SESSION_KEY='email_change_otp'
 
 def _registration_challenge(email,resend_after=LOGIN_OTP_RESEND_WAIT):
     return {'otp_required':True,'email_hint':_email_hint(email),'totp_required':False,'expires_in':LOGIN_OTP_TTL,'resend_after':resend_after,'registration_required':True}
@@ -127,24 +83,48 @@ def verify_registration_otp(request,code):
     request.session.pop(REGISTRATION_OTP_SESSION_KEY,None)
     return pending
 
+def issue_email_change_otp(request,user,email,resend=False):
+    email=email.lower().strip();now=int(time.time());pending=request.session.get(EMAIL_CHANGE_OTP_SESSION_KEY)
+    if resend:
+        if not pending or pending.get('user_id')!=user.pk or pending.get('email')!=email:raise ValidationError({'detail':'Request an email change code first.'})
+        remaining=LOGIN_OTP_RESEND_WAIT-(now-pending.get('sent_at',0))
+        if remaining>0:raise ValidationError({'detail':f'Please wait {remaining} seconds before requesting another code.'})
+        challenge=pending['challenge']
+    else:
+        challenge=secrets.token_urlsafe(24)
+    code=f'{secrets.randbelow(1_000_000):06d}'
+    try:sent=send_mail('Verify your new View By World email',f'Your email change code is {code}. It expires in 5 minutes. If you did not request this change, you can ignore this email.',settings.DEFAULT_FROM_EMAIL,[email],fail_silently=False)
+    except Exception as exc:raise ValidationError({'detail':'We could not send the verification code. Please try again shortly.'}) from exc
+    if not sent:raise ValidationError({'detail':'We could not send the verification code. Please try again shortly.'})
+    request.session[EMAIL_CHANGE_OTP_SESSION_KEY]={'user_id':user.pk,'email':email,'challenge':challenge,'digest':_login_otp_digest(challenge,code),'expires_at':now+LOGIN_OTP_TTL,'sent_at':now,'attempts':0}
+    return {'otp_required':True,'email_hint':_email_hint(email),'expires_in':LOGIN_OTP_TTL,'resend_after':LOGIN_OTP_RESEND_WAIT}
+
+def verify_email_change_otp(request,user,code):
+    pending=request.session.get(EMAIL_CHANGE_OTP_SESSION_KEY)
+    if not pending or pending.get('user_id')!=user.pk:raise ValidationError({'email_otp':'Verification code expired. Request a new code.'})
+    if int(time.time())>pending.get('expires_at',0) or pending.get('attempts',0)>=LOGIN_OTP_MAX_ATTEMPTS:
+        request.session.pop(EMAIL_CHANGE_OTP_SESSION_KEY,None)
+        raise ValidationError({'email_otp':'Verification code expired or too many attempts. Request a new code.'})
+    valid=isinstance(code,str) and len(code)==6 and code.isdigit() and hmac.compare_digest(pending.get('digest',''),_login_otp_digest(pending['challenge'],code))
+    if not valid:
+        pending['attempts']=pending.get('attempts',0)+1
+        if pending['attempts']>=LOGIN_OTP_MAX_ATTEMPTS:request.session.pop(EMAIL_CHANGE_OTP_SESSION_KEY,None)
+        else:request.session[EMAIL_CHANGE_OTP_SESSION_KEY]=pending
+        raise ValidationError({'email_otp':'Enter the six-digit code sent to your new email.'})
+    request.session.pop(EMAIL_CHANGE_OTP_SESSION_KEY,None)
+    return pending['email']
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @csrf_protect
+@throttle_classes([OtpThrottle])
 def resend_registration_otp(request):
     pending=request.session.get(REGISTRATION_OTP_SESSION_KEY)
     if not pending:raise ValidationError({'detail':'Start account creation before requesting a code.'})
     return Response(issue_registration_otp(request,pending['email'],pending['name'],pending['account_type'],resend=True))
 
 @api_view(['POST'])
-@permission_classes([AllowAny])
-@csrf_protect
-def resend_login_otp(request):
-    pending=request.session.get(LOGIN_OTP_SESSION_KEY)
-    if not pending:raise ValidationError({'detail':'Sign in with your password before requesting a code.'})
-    user=get_object_or_404(User,is_active=True,pk=pending.get('user_id'))
-    return Response(issue_login_otp(request,user,resend=True))
-
-@api_view(['POST'])
+@throttle_classes([OtpThrottle])
 def resend_verification(request):
     p=get_object_or_404(Profile,user=request.user)
     if not p.email_verified:send_verification(request.user)
@@ -161,8 +141,39 @@ def verify_email(request):
     return Response({'detail':'Email verified.'})
 
 @api_view(['POST'])
+@csrf_protect
+@throttle_classes([EmailChangeThrottle])
+def request_email_change(request):
+    from django.core.validators import validate_email
+    email=str(request.data.get('email','')).lower().strip()
+    try:validate_email(email)
+    except DjangoValidationError:raise ValidationError({'email':'Enter a valid email.'})
+    if email==request.user.email.lower():raise ValidationError({'email':'This is already your current email.'})
+    if User.objects.filter(email__iexact=email).exclude(pk=request.user.pk).exists() or User.objects.filter(username__iexact=email).exclude(pk=request.user.pk).exists():raise ValidationError({'email':'An account with this email already exists.'})
+    return Response(issue_email_change_otp(request,request.user,email))
+
+@api_view(['POST'])
+@csrf_protect
+@throttle_classes([OtpThrottle])
+def resend_email_change(request):
+    pending=request.session.get(EMAIL_CHANGE_OTP_SESSION_KEY)
+    if not pending or pending.get('user_id')!=request.user.pk:raise ValidationError({'detail':'Request an email change code first.'})
+    return Response(issue_email_change_otp(request,request.user,pending['email'],resend=True))
+
+@api_view(['POST'])
+@csrf_protect
+@throttle_classes([OtpThrottle])
+def verify_email_change(request):
+    email=verify_email_change_otp(request,request.user,str(request.data.get('email_otp','')).strip())
+    if User.objects.filter(email__iexact=email).exclude(pk=request.user.pk).exists() or User.objects.filter(username__iexact=email).exclude(pk=request.user.pk).exists():raise ValidationError({'email':'An account with this email already exists.'})
+    request.user.email=email;request.user.username=email;request.user.save(update_fields=['email','username'])
+    profile=get_object_or_404(Profile,user=request.user);profile.email_verified=True;profile.save(update_fields=['email_verified'])
+    return Response({'detail':'Email updated and verified.','user':{'email':email,'email_verified':True}})
+
+@api_view(['POST'])
 @permission_classes([AllowAny])
 @csrf_protect
+@throttle_classes([PasswordResetThrottle])
 def request_reset(request):
     email=str(request.data.get('email','')).lower().strip()
     user=User.objects.filter(username=email,is_active=True).first()
@@ -175,6 +186,7 @@ def request_reset(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @csrf_protect
+@throttle_classes([PasswordResetThrottle])
 def reset_password(request):
     try:uid=force_str(urlsafe_base64_decode(str(request.data.get('uid',''))));user=User.objects.get(pk=uid,is_active=True)
     except (User.DoesNotExist,ValueError,TypeError,UnicodeError):raise ValidationError({'detail':'Invalid reset link.'})

@@ -64,7 +64,7 @@ class Photo(models.Model):
     class Meta:
         ordering = ['-created_at']
         constraints = [models.CheckConstraint(condition=models.Q(price__gt=0),name='positive_photo_price')]
-        indexes = [models.Index(fields=['status','category','price']),GinIndex(fields=['title'],name='photo_title_trgm_ix',opclasses=['gin_trgm_ops']),GinIndex(fields=['description'],name='photo_desc_trgm_ix',opclasses=['gin_trgm_ops'])]
+        indexes = [models.Index(fields=['status','category','price']),models.Index(fields=['status','-created_at','id'],name='photo_status_newest_ix'),models.Index(fields=['owner','status','-created_at'],name='photo_owner_status_new_ix'),GinIndex(fields=['title'],name='photo_title_trgm_ix',opclasses=['gin_trgm_ops']),GinIndex(fields=['description'],name='photo_desc_trgm_ix',opclasses=['gin_trgm_ops'])]
     def __str__(self): return self.title
 
 class CartItem(models.Model):
@@ -178,6 +178,7 @@ class PhotoView(models.Model):
     viewed_at = models.DateTimeField(auto_now=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['user','photo'],name='unique_photo_view')]
+        indexes = [models.Index(fields=['user','-viewed_at'],name='photoview_user_recent_ix')]
         ordering = ['-viewed_at']
 
 class Follow(models.Model):

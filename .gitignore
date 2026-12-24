@@ -1,12 +1,31 @@
+# Secrets: retain only safe example templates
 .env
 .env.*
 !.env.example
 !.env.production.example
+
+# Python environments, bytecode, and tool caches
 .venv/
-.pgdata/
+venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Local database, uploads, model weights, and backup data
+.pgdata/
+.ai-model/
 media/
 staticfiles/
-.ai-model/
+backups/
+db.sqlite3
+*.sqlite3
+*.db
+
+# Generated logs and interrupted model downloads
 *.log
+*.download

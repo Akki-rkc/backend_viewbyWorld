@@ -16,7 +16,8 @@ from django.http import FileResponse
 from django.core.files.base import ContentFile
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import ensure_csrf_cookie, csrf_protect
-from rest_framework.decorators import api_view, permission_classes
+from django.middleware.csrf import get_token
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.pagination import PageNumberPagination
@@ -25,7 +26,8 @@ from .models import *
 from .media import build_preview
 from .ai import visual_metadata, ranked_photos, available
 from .commerce import LICENSES, FEE_RATE, money, license_option, coupon_for, fill_paid_order, creator_balance
-from .accounts import send_verification, check_login_totp, issue_login_otp, verify_login_otp, complete_login_otp, issue_registration_otp, verify_registration_otp
+from .accounts import send_verification, check_login_totp, issue_registration_otp, verify_registration_otp
+from .throttles import LoginThrottle, RegistrationThrottle, OtpThrottle
 from .discovery import translate_query
 from .community import membership_discount
 from .management_tools import flag_failed_attempts
@@ -39,15 +41,38 @@ def user_data(user):
     profile = getattr(user,'profile',None)
     return {'id':user.id,'email':user.email,'name':profile.display_name if profile else user.username,'role':role(user),'bio':profile.bio if profile else '', 'location':profile.location if profile else '', 'website':profile.website if profile else '', 'email_verified':bool(profile and profile.email_verified),'totp_enabled':bool(profile and profile.totp_secret),'story':profile.story if profile else '','cover_photo_id':profile.cover_photo_id if profile else None,'verification_status':profile.verification_status if profile else 'unverified','personalization':profile.personalization if profile else True}
 
+def preview_delivery_urls(photo,thumbnail_size=640):
+    """Use Cloudinary's CDN for public, watermarked previews when configured."""
+    fallback=(f'/api/photos/{photo.pk}/preview',f'/api/photos/{photo.pk}/thumbnail?size={thumbnail_size}')
+    storage=getattr(settings,'STORAGES',{}).get('default',{}).get('BACKEND','')
+    if photo.status!='approved' or storage!='cloudinary_storage.storage.MediaCloudinaryStorage':return fallback
+    try:
+        from cloudinary import CloudinaryImage
+        image=CloudinaryImage(photo.preview.name)
+        return (
+            image.build_url(width=1600,height=1600,crop='limit',quality='auto',fetch_format='auto',secure=True),
+            image.build_url(width=thumbnail_size,height=thumbnail_size,crop='limit',quality='auto',fetch_format='auto',secure=True),
+        )
+    except Exception:
+        return fallback
+
 def photo_data(p):
     if hasattr(p,'rating_count'):rating=p.rating_average or 0;rating_count=p.rating_count
     else:
         ratings=p.reviews.aggregate(rating=Avg('rating'),count=Count('id'));rating=ratings['rating'] or 0;rating_count=ratings['count']
-    return {'id':p.id,'title':p.title,'description':p.description,'price':str(p.price),'category':p.category.name,'category_id':p.category_id,'photographer':user_data(p.owner)['name'],'photographer_id':p.owner_id,'width':p.width,'height':p.height,'status':p.status,'license_terms':p.license_terms,'preview':f'/api/photos/{p.id}/preview','thumbnail':f'/api/photos/{p.id}/thumbnail?size=640','tags':p.tags,'color':p.dominant_color,'rating':rating,'rating_count':rating_count,'license_options':[license_option(p,k) for k in LICENSES],'location_name':p.location_name,'latitude':float(p.latitude) if p.latitude is not None else None,'longitude':float(p.longitude) if p.longitude is not None else None,'location_kind':p.location_kind,'quality':p.quality_metrics}
+    preview_url,thumbnail_url=preview_delivery_urls(p)
+    return {'id':p.id,'title':p.title,'description':p.description,'price':str(p.price),'category':p.category.name,'category_id':p.category_id,'photographer':user_data(p.owner)['name'],'photographer_id':p.owner_id,'width':p.width,'height':p.height,'status':p.status,'license_terms':p.license_terms,'preview':preview_url,'thumbnail':thumbnail_url,'tags':p.tags,'color':p.dominant_color,'rating':rating,'rating_count':rating_count,'license_options':[license_option(p,k) for k in LICENSES],'location_name':p.location_name,'latitude':float(p.latitude) if p.latitude is not None else None,'longitude':float(p.longitude) if p.longitude is not None else None,'location_kind':p.location_kind,'quality':p.quality_metrics}
+
+def photo_query_stats(queryset):
+    """Load relations and rating aggregates in one query for photo collections."""
+    return queryset.select_related('owner','owner__profile','category').annotate(
+        rating_average=Avg('reviews__rating'), rating_count=Count('reviews',distinct=True)
+    )
 
 def comparison_photo_data(p):
     profile=getattr(p.owner,'profile',None)
-    return {'id':p.id,'title':p.title,'description':p.description,'price':str(p.price),'category':p.category.name,'photographer':profile.display_name if profile else p.owner.username,'preview':f'/api/photos/{p.id}/preview','thumbnail':f'/api/photos/{p.id}/thumbnail?size=320'}
+    preview_url,thumbnail_url=preview_delivery_urls(p,320)
+    return {'id':p.id,'title':p.title,'description':p.description,'price':str(p.price),'category':p.category.name,'photographer':profile.display_name if profile else p.owner.username,'preview':preview_url,'thumbnail':thumbnail_url}
 
 def invalidate_photo_catalog_cache():
     try:cache.set('photo-catalog-version',uuid4().hex,None)
@@ -101,11 +126,15 @@ def require_verified_email(request):
 @ensure_csrf_cookie
 @api_view(['GET'])
 @permission_classes([AllowAny])
-def session(request): return Response(user_data(request.user))
+def session(request):
+    response=Response(user_data(request.user))
+    response['X-CSRFToken']=get_token(request)
+    return response
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @csrf_protect
+@throttle_classes([RegistrationThrottle])
 def register(request):
     email=text_field(request.data,'email',150).lower(); name=text_field(request.data,'name',100)
     from django.core.validators import validate_email
@@ -125,6 +154,7 @@ def register(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @csrf_protect
+@throttle_classes([OtpThrottle])
 def verify_registration(request):
     pending=verify_registration_otp(request,str(request.data.get('email_otp','')).strip())
     user=User(username=pending['email'],email=pending['email'],password=pending['password_hash'])
@@ -137,15 +167,16 @@ def verify_registration(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @csrf_protect
+@throttle_classes([LoginThrottle])
 def sign_in(request):
     email=str(request.data.get('email','')).lower().strip()
     user=authenticate(request,username=email,password=request.data.get('password',''))
     if user is None: raise ValidationError({'detail':'Incorrect email or password.'})
-    email_otp=str(request.data.get('email_otp','')).strip()
-    if not email_otp:return Response(issue_login_otp(request,user))
-    verify_login_otp(request,user,email_otp)
-    check_login_totp(user,str(request.data.get('code','')))
-    complete_login_otp(request)
+    profile=getattr(user,'profile',None)
+    if profile and profile.totp_secret:
+        code=str(request.data.get('code','')).strip()
+        if not code:return Response({'totp_required':True})
+        check_login_totp(user,code)
     login(request,user); return Response(user_data(user))
 
 @api_view(['POST'])
@@ -211,9 +242,12 @@ def photos(request):
     cache_key='photo-catalog-v2:'+digest
     try:
         cached=cache.get(cache_key)
-        if isinstance(cached,dict):return Response(cached)
+        if isinstance(cached,dict):
+            response=Response(cached)
+            response['Cache-Control']='public, max-age=15, stale-while-revalidate=30'
+            return response
     except Exception:pass
-    qs=Photo.objects.filter(status='approved').select_related('owner','category','owner__profile').annotate(rating_average=Avg('reviews__rating'),rating_count=Count('reviews',distinct=True))
+    qs=photo_query_stats(Photo.objects.filter(status='approved'))
     q=request.query_params.get('q','').strip(); translated=translate_query(q); cat=request.query_params.get('category')
     ai_mode=request.query_params.get('mode')=='ai'
     if q and not ai_mode: qs=qs.filter(Q(title__icontains=translated)|Q(description__icontains=translated)|Q(category__name__icontains=translated)|Q(owner__profile__display_name__icontains=translated)|Q(tags__contains=[translated.lower()]))
@@ -242,6 +276,7 @@ def photos(request):
             chosen=Photo.objects.filter(pk=int(selected),status='approved').select_related('owner','owner__profile','category').first()
             if chosen:response.data['selected']=comparison_photo_data(chosen)
     response.data['ai_available']=available();response.data['ai_used']=used_ai;response.data['translated_query']=translated
+    response['Cache-Control']='public, max-age=15, stale-while-revalidate=30'
     try:cache.set(cache_key,dict(response.data),30)
     except Exception:pass
     return response
@@ -250,7 +285,7 @@ def accessible_photo(request,pk):
     qs=Photo.objects.all()
     if not request.user.is_authenticated: qs=qs.filter(status='approved')
     elif not request.user.is_staff: qs=qs.filter(Q(status='approved')|Q(owner=request.user)|Q(orderitem__order__customer=request.user,orderitem__order__status='paid')).distinct()
-    return get_object_or_404(qs,pk=pk)
+    return get_object_or_404(photo_query_stats(qs),pk=pk)
 
 @api_view(['GET','PATCH'])
 @permission_classes([AllowAny])

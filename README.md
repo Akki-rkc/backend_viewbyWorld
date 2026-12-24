@@ -26,8 +26,16 @@ Set these environment variables in Render:
 - `CSRF_TRUSTED_ORIGINS` to that same exact frontend origin
 - `PUBLIC_APP_URL` to the frontend URL
 
-Optional mail, Razorpay, OAuth, Redis, and media-storage credentials belong in the Render environment settings. Do not commit credentials. For persistent user image uploads, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` (from the Cloudinary Console) to Render. Alternatively, set `CLOUDINARY_URL`. Cloudinary takes precedence over S3 when configured; otherwise S3 is used when `AWS_STORAGE_BUCKET_NAME` is set, and local media is used as a fallback. Existing images in local media are not copied automatically; only new uploads use the selected storage.
+Optional mail, Razorpay, OAuth, Redis, and media-storage credentials belong in the Render environment settings. Do not commit credentials. For persistent user image uploads, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` (from the Cloudinary Console) to Render. Alternatively, set `CLOUDINARY_URL`. Cloudinary takes precedence over S3 when configured; otherwise S3 is used when `AWS_STORAGE_BUCKET_NAME` is set, and local media is used as a fallback. Approved, watermarked previews use Cloudinary's transformed CDN URLs to reduce backend bandwidth; private/unapproved previews and original downloads remain behind API access checks. Existing images in local media are not copied automatically; only new uploads use the selected storage.
+
+The production Docker build downloads the pinned `u2netp.onnx` and `super-resolution-10.onnx` weights into `/app/models` and verifies SHA-256 before completing. This keeps neural background removal and 3× super-resolution available on Render without committing model binaries. The production Compose overlay uses the models baked into the image; it does not mount an empty host model folder over them. Rebuild/redeploy the backend after changing the Dockerfile.
+
+Authentication uses Django database-backed sessions and CSRF-protected requests, not JWT. Registration and email changes require email OTP; password login does not, while optional authenticator 2FA remains available. Password recovery uses a time-limited reset link. Production uses secure cookies, HTTPS redirect/HSTS defaults, per-IP auth throttles, PostgreSQL indexes for common catalog/history queries, and connection health checks. `WAITRESS_THREADS` controls API concurrency (default 4). Set `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `DEFAULT_FROM_EMAIL` in Render for Gmail SMTP so registration and email-change codes can be delivered.
 
 The API origin used by the frontend is configured at frontend build time through `VBW_API_ORIGIN`.
 
+Render's Health Check Path should be `/healthz`. It performs a small PostgreSQL readiness query and returns HTTP 503 when the database is unreachable. Public catalog caching and common query indexes reduce repeated work; approved watermarked previews can be served from Cloudinary's transformed CDN URLs. Keep the original-download and private-gallery routes behind the API authorization checks.
+
 For a self-hosted single backend stack, copy `.env.production.example` to `.env.production`, fill the secret values, and run `docker compose -f compose.yaml -f compose.production.yaml up --build -d` behind a TLS proxy. The Compose overlay runs the API, worker, scheduler, PostgreSQL, and Redis.
+
+For the current production roadmap and operational follow-ups, see [`../docs/PRODUCTION_ROADMAP.md`](../docs/PRODUCTION_ROADMAP.md).

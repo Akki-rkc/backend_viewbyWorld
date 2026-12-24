@@ -6,7 +6,7 @@ from urllib.parse import quote
 from django.core import signing
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Avg,Sum,Count
+from django.db.models import Avg,Sum,Count,Q,OuterRef,Subquery
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -21,26 +21,31 @@ from .ai import similar_photos
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def portfolio(request,pk):
-    from .views import photo_data
+    from .views import photo_data,photo_query_stats
     from .community import collection_data,service_data
     p=get_object_or_404(Profile,user_id=pk,role='photographer',user__is_active=True)
-    photos=Photo.objects.filter(owner=p.user,status='approved')
+    photos=photo_query_stats(Photo.objects.filter(owner=p.user,status='approved'))
     cover=p.cover_photo if p.cover_photo and p.cover_photo.status=='approved' else photos.first()
     return Response({'id':p.user_id,'name':p.display_name,'bio':p.bio,'location':p.location,'website':p.website,'photos':[photo_data(x) for x in photos],'sales':OrderItem.objects.filter(photo__owner=p.user,order__status='paid').count(),'ratings':Review.objects.filter(photo__owner=p.user).aggregate(avg=Avg('rating'),count=Count('id')),'story':p.story,'cover':f'/api/photos/{cover.pk}/preview' if cover else None,'followers':p.user.creator_followers.count(),'verified':p.verification_status=='verified','collections':[collection_data(c) for c in p.user.collections.filter(public=True)],'services':[service_data(s) for s in p.user.photography_services.filter(active=True)]})
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def creators(request):
-    profiles=Profile.objects.filter(role='photographer',user__is_active=True).annotate(photo_count=Count('user__photos'))
-    return Response([{'id':p.user_id,'name':p.display_name,'bio':p.bio,'location':p.location,'photos':Photo.objects.filter(owner=p.user,status='approved').count(),'cover':f'/api/photos/{Photo.objects.filter(owner=p.user,status="approved").values_list("pk",flat=True).first()}/preview' if Photo.objects.filter(owner=p.user,status='approved').exists() else None} for p in profiles])
+    approved=Photo.objects.filter(owner_id=OuterRef('user_id'),status='approved').order_by('-created_at')
+    profiles=Profile.objects.filter(role='photographer',user__is_active=True).annotate(
+        photo_count=Count('user__photos',filter=Q(user__photos__status='approved'),distinct=True),
+        cover_photo_id=Subquery(approved.values('pk')[:1]),
+    ).order_by('display_name')
+    return Response([{'id':p.user_id,'name':p.display_name,'bio':p.bio,'location':p.location,'photos':p.photo_count,'cover':f'/api/photos/{p.cover_photo_id}/preview' if p.cover_photo_id else None} for p in profiles])
 
 @api_view(['GET','POST'])
 def wishlist(request):
-    from .views import photo_data,id_field
+    from .views import photo_data,photo_query_stats,id_field
     if request.method=='POST':
         p=get_object_or_404(Photo,status='approved',pk=id_field(request.data,'photo_id'))
         Wishlist.objects.get_or_create(user=request.user,photo=p)
-    return Response([photo_data(x.photo) for x in Wishlist.objects.filter(user=request.user,photo__status='approved').select_related('photo','photo__owner','photo__category')])
+    photos=photo_query_stats(Photo.objects.filter(wishlist__user=request.user,status='approved'))
+    return Response([photo_data(p) for p in photos])
 
 @api_view(['DELETE'])
 def wishlist_remove(request,pk):
@@ -63,9 +68,10 @@ def reviews(request,pk):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def similar(request,pk):
-    from .views import photo_data
+    from .views import photo_data,photo_query_stats
     p=get_object_or_404(Photo,pk=pk,status='approved')
-    return Response([photo_data(x) for x in similar_photos(p,Photo.objects.filter(status='approved').exclude(pk=pk))[:8]])
+    candidates=photo_query_stats(Photo.objects.filter(status='approved').exclude(pk=pk))
+    return Response([photo_data(x) for x in similar_photos(p,candidates)[:8]])
 
 @api_view(['POST'])
 def apply_coupon(request):

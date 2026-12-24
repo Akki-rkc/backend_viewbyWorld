@@ -109,14 +109,17 @@ def suggested_price(category,score,megapixels):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def reverse_search(request):
-    from .views import photo_data
+    from .views import photo_data,photo_query_stats
     if not available():raise APIException('Local CLIP models must be installed for reverse image search.')
     image,_=read_image(request.FILES.get('image'))
     try:vector=image_embedding(image)
     except Exception:raise APIException('Image encoder unavailable; retry after checking the local CLIP installation.')
-    photos=[p for p in Photo.objects.filter(status='approved').select_related('owner','category') if len(p.embedding)==512]
-    ranked=sorted(photos,key=lambda p:cosine(vector,p.embedding),reverse=True)[:20]
-    return Response({'results':[dict(photo_data(p),similarity=round(cosine(vector,p.embedding)*100,1)) for p in ranked],'method':'CLIP image-to-image cosine similarity. Reference image is not saved.'})
+    candidates=Photo.objects.filter(status='approved').only('id','embedding').values_list('id','embedding')
+    ranked=sorted(((pk,cosine(vector,embedding)) for pk,embedding in candidates if len(embedding)==512),key=lambda item:item[1],reverse=True)[:20]
+    ids=[pk for pk,_ in ranked]
+    details=photo_query_stats(Photo.objects.filter(pk__in=ids)).in_bulk()
+    results=[dict(photo_data(details[pk]),similarity=round(score*100,1)) for pk,score in ranked if pk in details]
+    return Response({'results':results,'method':'CLIP image-to-image cosine similarity. Reference image is not saved.'})
 
 @api_view(['POST'])
 def analyze_upload(request):
@@ -139,8 +142,8 @@ def analyze_upload(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def map_photos(request):
-    from .views import photo_data
-    photos=Photo.objects.filter(status='approved',latitude__isnull=False,longitude__isnull=False).select_related('owner','category')
+    from .views import photo_data,photo_query_stats
+    photos=photo_query_stats(Photo.objects.filter(status='approved',latitude__isnull=False,longitude__isnull=False))
     return Response([photo_data(p) for p in photos])
 
 @api_view(['POST'])
@@ -154,15 +157,16 @@ def record_view(request,pk):
 
 @api_view(['GET','DELETE'])
 def recent(request):
-    from .views import photo_data
+    from .views import photo_data,photo_query_stats
     if request.method=='DELETE':PhotoView.objects.filter(user=request.user).delete();return Response(status=204)
-    return Response([photo_data(v.photo) for v in PhotoView.objects.filter(user=request.user,photo__status='approved').select_related('photo','photo__category','photo__owner')[:20]])
+    ids=list(PhotoView.objects.filter(user=request.user,photo__status='approved').order_by('-viewed_at').values_list('photo_id',flat=True)[:20])
+    details=photo_query_stats(Photo.objects.filter(pk__in=ids,status='approved')).in_bulk()
+    return Response([photo_data(details[pk]) for pk in ids if pk in details])
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def recommendations(request):
-    from .views import photo_data
-    photos=list(Photo.objects.filter(status='approved').select_related('category','owner').annotate(sales_count=Count('orderitem',filter=Q(orderitem__order__status='paid'))))
+    from .views import photo_data,photo_query_stats
     personalized=request.user.is_authenticated and getattr(getattr(request.user,'profile',None),'personalization',True)
     weights=Counter();bought=set();follows=set()
     if personalized:
@@ -171,7 +175,14 @@ def recommendations(request):
         bought=set(OrderItem.objects.filter(order__customer=request.user,order__status='paid').values_list('photo_id',flat=True))
         for pk in bought:weights[pk]+=8
         follows=set(Follow.objects.filter(follower=request.user).values_list('creator_id',flat=True))
-    interests=[(p,weights[p.id]) for p in photos if p.id in weights]
+    interest_photos=Photo.objects.filter(pk__in=weights.keys(),status='approved').only('id','category_id','embedding') if weights else Photo.objects.none()
+    interests=[(p,weights[p.id]) for p in interest_photos]
+    if not interests and not follows:
+        ranked_ids=list(Photo.objects.filter(status='approved').annotate(sales_count=Count('orderitem',filter=Q(orderitem__order__status='paid'))).order_by('-sales_count','-id').values_list('id',flat=True)[:12])
+        details=photo_query_stats(Photo.objects.filter(pk__in=ranked_ids)).in_bulk()
+        ordered=[details[pk] for pk in ranked_ids if pk in details]
+        return Response({'personalized':False,'results':[photo_data(p) for p in ordered],'reason':'Popular approved photographs'})
+    photos=list(Photo.objects.filter(status='approved').only('id','owner_id','category_id','embedding').annotate(sales_count=Count('orderitem',filter=Q(orderitem__order__status='paid'))))
     def score(p):
         popular=math.log1p(p.sales_count)*.15
         if not interests and not follows:return popular+p.id*.000001
@@ -179,4 +190,7 @@ def recommendations(request):
         category=max((min(1,w/8)*.25 for x,w in interests if x.category_id==p.category_id),default=0)
         return similar+category+(.45 if p.owner_id in follows else 0)+popular
     ranked=sorted([p for p in photos if p.id not in bought],key=score,reverse=True)[:12]
-    return Response({'personalized':bool(personalized and (interests or follows)),'results':[photo_data(p) for p in ranked],'reason':'Based on your views, wishlist, purchases and followed creators' if personalized and (interests or follows) else 'Popular approved photographs'})
+    ranked_ids=[p.id for p in ranked]
+    details=photo_query_stats(Photo.objects.filter(pk__in=ranked_ids)).in_bulk()
+    ordered=[details[pk] for pk in ranked_ids if pk in details]
+    return Response({'personalized':bool(personalized and (interests or follows)),'results':[photo_data(p) for p in ordered],'reason':'Based on your views, wishlist, purchases and followed creators' if personalized and (interests or follows) else 'Popular approved photographs'})
