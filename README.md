@@ -26,7 +26,7 @@ Set these environment variables in Render:
 - `CSRF_TRUSTED_ORIGINS` to that same exact frontend origin
 - `PUBLIC_APP_URL` to the frontend URL
 
-Optional mail, Razorpay, OAuth, Redis, and S3 credentials belong in the Render environment settings. Do not commit credentials. Local media files are ephemeral on hosted containers; configure S3-compatible storage before relying on persistent user uploads.
+Optional mail, Razorpay, OAuth, Redis, and media-storage credentials belong in the Render environment settings. Do not commit credentials. For persistent user image uploads, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` (from the Cloudinary Console) to Render. Alternatively, set `CLOUDINARY_URL`. Cloudinary takes precedence over S3 when configured; otherwise S3 is used when `AWS_STORAGE_BUCKET_NAME` is set, and local media is used as a fallback. Existing images in local media are not copied automatically; only new uploads use the selected storage.
 
 The API origin used by the frontend is configured at frontend build time through `VBW_API_ORIGIN`.
 

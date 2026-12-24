@@ -52,7 +52,25 @@ if REDIS_URL:
 CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL',REDIS_URL or 'memory://')
 CELERY_TASK_ALWAYS_EAGER = os.getenv('CELERY_TASK_ALWAYS_EAGER','0') == '1'
 CELERY_BEAT_SCHEDULE = {'copyright-web-scan':{'task':'market.tasks.scan_copyright','schedule':3600.0}}
-if os.getenv('AWS_STORAGE_BUCKET_NAME'):
+cloudinary_url = os.getenv('CLOUDINARY_URL', '').strip()
+cloudinary_values = {
+    'CLOUD_NAME': os.getenv('CLOUDINARY_CLOUD_NAME', '').strip(),
+    'API_KEY': os.getenv('CLOUDINARY_API_KEY', '').strip(),
+    'API_SECRET': os.getenv('CLOUDINARY_API_SECRET', '').strip(),
+}
+cloudinary_parts_set = [bool(value) for value in cloudinary_values.values()]
+if cloudinary_url or any(cloudinary_parts_set):
+    if not cloudinary_url and not all(cloudinary_parts_set):
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured('Set all of CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET, or set CLOUDINARY_URL.')
+    INSTALLED_APPS += ['cloudinary_storage', 'cloudinary']
+    if not cloudinary_url:
+        CLOUDINARY_STORAGE = cloudinary_values
+    STORAGES = {
+        'default': {'BACKEND': 'cloudinary_storage.storage.MediaCloudinaryStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
+elif os.getenv('AWS_STORAGE_BUCKET_NAME'):
     STORAGES = {
         'default':{'BACKEND':'storages.backends.s3.S3Storage','OPTIONS':{'bucket_name':os.environ['AWS_STORAGE_BUCKET_NAME'],'endpoint_url':os.getenv('AWS_S3_ENDPOINT_URL') or None,'region_name':os.getenv('AWS_REGION') or None,'default_acl':None,'file_overwrite':False}},
         'staticfiles':{'BACKEND':'django.contrib.staticfiles.storage.StaticFilesStorage'},
