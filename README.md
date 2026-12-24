@@ -15,7 +15,7 @@ The Compose database is published at `127.0.0.1:55432`. Set `POSTGRES_PORT=55432
 
 ## Render web service
 
-Create a Docker web service from this repository. Render detects `Dockerfile`. Attach a Render PostgreSQL database and set `DATABASE_URL` to its internal URL. Set the pre-deploy command to `python manage.py migrate`.
+Create a Docker web service from this repository. Render detects `Dockerfile`. Attach a Render PostgreSQL database and set `DATABASE_URL` to its internal URL. The Docker startup command applies migrations before starting Waitress, so a locked Free-plan pre-deploy field can stay empty.
 
 Set these environment variables in Render:
 

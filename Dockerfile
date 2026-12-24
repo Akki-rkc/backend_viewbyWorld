@@ -6,4 +6,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . ./
 RUN python manage.py collectstatic --noinput
 EXPOSE 8000
-CMD ["sh", "-c", "waitress-serve --listen=0.0.0.0:${PORT:-8000} config.wsgi:application"]
+CMD ["sh", "-c", "python manage.py migrate && exec waitress-serve --listen=0.0.0.0:${PORT:-8000} config.wsgi:application"]
