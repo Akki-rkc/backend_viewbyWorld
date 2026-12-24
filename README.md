@@ -1,0 +1,31 @@
+# View By World API
+
+Django REST API and PostgreSQL data layer for View By World.
+
+## Local setup
+
+From this repository root, create a virtual environment, install `requirements.txt`, then run:
+
+```powershell
+python manage.py migrate
+python manage.py runserver
+```
+
+The local defaults expect PostgreSQL at `127.0.0.1:5432`. Set `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT` for another local database. `DATABASE_URL` is supported for hosted PostgreSQL.
+
+## Render web service
+
+Create a Docker web service from this repository. Render detects `Dockerfile`. Attach a Render PostgreSQL database and set `DATABASE_URL` to its internal URL. Set the pre-deploy command to `python manage.py migrate`.
+
+Set these environment variables in Render:
+
+- `DJANGO_DEBUG=0`
+- `DJANGO_SECRET_KEY` to a generated private value
+- `DJANGO_ALLOWED_HOSTS` to the API service hostname
+- `CORS_ALLOWED_ORIGINS` to the exact frontend origin, including `https://`
+- `CSRF_TRUSTED_ORIGINS` to that same exact frontend origin
+- `PUBLIC_APP_URL` to the frontend URL
+
+Optional mail, Razorpay, OAuth, Redis, and S3 credentials belong in the Render environment settings. Do not commit credentials. Local media files are ephemeral on hosted containers; configure S3-compatible storage before relying on persistent user uploads.
+
+The API origin used by the frontend is configured at frontend build time through `VBW_API_ORIGIN`.
