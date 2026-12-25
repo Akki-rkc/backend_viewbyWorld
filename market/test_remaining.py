@@ -1,12 +1,10 @@
 import base64
 import io
 from decimal import Decimal
-from pathlib import Path
 from urllib.parse import parse_qs,urlparse
 from uuid import uuid4
 from unittest.mock import patch
 from PIL import Image
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -14,6 +12,7 @@ from django.test import TestCase,override_settings
 from tempfile import TemporaryDirectory
 from rest_framework.test import APIClient
 from .models import Category,Photo,Profile,Order,OrderItem,MarketplaceRequest,CreatorPost,GiftCard,AffiliateCommission,ExternalIdentity
+from .tests.image_factory import jpeg_fixture
 
 @override_settings(ALLOW_SIMULATED_PAYMENTS=True,REQUIRE_VERIFIED_EMAIL=False,EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class RemainingTests(TestCase):
@@ -24,7 +23,7 @@ class RemainingTests(TestCase):
         self.buyer=User.objects.create_user('buyer',email='buyer@example.test')
         self.creator=User.objects.create_user('creator',email='creator@example.test')
         Profile.objects.create(user=self.creator,display_name='Creator',role='photographer')
-        raw=(Path(settings.BASE_DIR)/'demo_assets'/'leopard.jpg').read_bytes();self.raw=raw
+        raw=self.raw=jpeg_fixture('forest')
         self.photo=Photo.objects.create(owner=self.creator,category=Category.objects.create(name='Wildlife'),title='Photograph',description='Sample',price=100,width=100,height=100,status='approved',original=ContentFile(raw,name='test.jpg'),preview=ContentFile(raw,name='preview.jpg'))
 
     def pay(self,order):

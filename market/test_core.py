@@ -3,6 +3,7 @@ from uuid import uuid4
 from decimal import Decimal
 from PIL import Image
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings, TransactionTestCase
 from django.db import close_old_connections
@@ -43,9 +44,14 @@ class MarketplaceTests(APITestCase):
 
     def test_registration_login_and_duplicate(self):
         c=APIClient(enforce_csrf_checks=True); c.get('/api/auth/session'); token=c.cookies['csrftoken'].value
-        data={'email':'new@example.test','name':'New Customer','password':'Strong!Pass2026','role':'customer'}
+        data={'email':'new@example.test','name':'New Customer','password':'Strong!Pass2026','confirm_password':'Strong!Pass2026','role':'customer'}
+        weak={**data,'email':'weak@example.test','password':'short1'}
+        self.assertEqual(c.post('/api/auth/register',weak,format='json',HTTP_X_CSRFTOKEN=token).status_code,400)
         self.assertEqual(c.post('/api/auth/register',data,format='json').status_code,403)
-        result=c.post('/api/auth/register',data,format='json',HTTP_X_CSRFTOKEN=token);self.assertEqual(result.status_code,201,getattr(result,'data',None))
+        result=c.post('/api/auth/register',data,format='json',HTTP_X_CSRFTOKEN=token);self.assertEqual(result.status_code,200,getattr(result,'data',None))
+        import re
+        otp=re.search(r'\b(\d{6})\b',mail.outbox[-1].body).group(1)
+        result=c.post('/api/auth/register/verify',{'email_otp':otp},format='json',HTTP_X_CSRFTOKEN=token);self.assertEqual(result.status_code,201,getattr(result,'data',None))
         token=c.cookies['csrftoken'].value;c.post('/api/auth/logout',{},format='json',HTTP_X_CSRFTOKEN=token)
         self.assertEqual(c.post('/api/auth/register',data,format='json',HTTP_X_CSRFTOKEN=token).status_code,400)
         self.assertEqual(c.post('/api/auth/login',{'email':data['email'],'password':data['password']},format='json',HTTP_X_CSRFTOKEN=token).status_code,200)
@@ -80,7 +86,7 @@ class MarketplaceTests(APITestCase):
     def test_failed_finalization_rolls_back(self):
         order,photo=self.checkout()
         with patch('market.views.License.objects.get_or_create',side_effect=RuntimeError('simulated interruption')):
-            with self.assertRaises(RuntimeError): self.pay(order,uuid4())
+            self.assertEqual(self.pay(order,uuid4()).status_code,500)
         self.assertEqual(Order.objects.get(pk=order).status,'pending')
         self.assertEqual(Payment.objects.count(),0);self.assertEqual(License.objects.count(),0)
         self.assertEqual(self.pay(order,uuid4()).data['status'],'paid')

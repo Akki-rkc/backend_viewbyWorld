@@ -1,26 +1,25 @@
 import io
 from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 from tempfile import TemporaryDirectory
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from .models import Photo, Profile, Category, Auction, Order
 from .discovery import read_image,dhash
 from .ai import image_embedding,available
+from .tests.image_factory import jpeg_fixture
 
-class CreativeFeatureTests(TestCase):
+class CreativeFeatureTests(TransactionTestCase):
     def setUp(self):
         self.media=TemporaryDirectory();self.addCleanup(self.media.cleanup)
         setting=override_settings(MEDIA_ROOT=self.media.name);setting.enable();self.addCleanup(setting.disable)
         self.client=APIClient()
         self.seller=self.user('seller','photographer');self.buyer=self.user('buyer','customer');self.other=self.user('other','customer')
-        self.raw=(Path(settings.BASE_DIR)/'demo_assets'/'leopard.jpg').read_bytes()
+        self.raw=jpeg_fixture('forest')
         image,digest=read_image(self.upload())
         self.photo=Photo.objects.create(owner=self.seller,category=Category.objects.create(name='Wildlife'),title='Snow leopard',description='Mountain wildlife',price=Decimal('100'),original=ContentFile(self.raw,name='photo.jpg'),preview=ContentFile(self.raw,name='preview.jpg'),width=image.width,height=image.height,status='approved',file_hash=digest,perceptual_hash=dhash(image),embedding=image_embedding(image).tolist() if available() else [])
     def user(self,username,role):
@@ -45,7 +44,7 @@ class CreativeFeatureTests(TestCase):
     def test_gallery_and_message_privacy(self):
         self.client.force_login(self.seller);r=self.client.post('/api/creative/galleries',{'title':'Client proof','email':self.buyer.email,'photos':[self.photo.id]},format='json');self.assertEqual(r.status_code,201,r.data);gid=r.data['id']
         self.photo.status='pending';self.photo.save(update_fields=['status'])
-        self.client.force_login(self.buyer);self.assertEqual(len(self.client.get('/api/creative/galleries').data),1);self.assertEqual(self.client.get(f'/api/creative/galleries/{gid}/photos/{self.photo.id}').status_code,200)
+        self.client.force_login(self.buyer);self.assertEqual(len(self.client.get('/api/creative/galleries').data),1);preview=self.client.get(f'/api/creative/galleries/{gid}/photos/{self.photo.id}');self.assertEqual(preview.status_code,200);self.assertTrue(b''.join(preview.streaming_content));preview.close()
         self.client.post('/api/creative/messages',{'recipient':self.seller.id,'body':'Hello from buyer'},format='json')
         self.client.force_login(self.other);self.assertEqual(self.client.get('/api/creative/galleries').data,[]);self.assertEqual(self.client.get(f'/api/creative/messages?peer={self.seller.id}').data['thread'],[])
         self.assertEqual(self.client.get(f'/api/creative/galleries/{gid}/photos/{self.photo.id}').status_code,404)

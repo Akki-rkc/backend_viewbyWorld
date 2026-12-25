@@ -16,13 +16,12 @@ This document records the production-oriented changes currently present in the s
 - **User feedback and CSRF recovery:** success and error notices disappear after three seconds and can be dismissed immediately. API failures show returned validation details where available and clearer fallbacks for offline/network, expired session, permission, missing item, rate limiting, and server errors. The frontend bootstraps a missing CSRF token and retries once after a response that Django identifies as a stale/missing CSRF token.
 - **Authentication protections:** Django session authentication, CSRF protection, secure production cookies, email OTP for registration and email changes, optional authenticator 2FA, and per-IP authentication throttles are already present. The app does not use JWT.
 - **Cold-start and catalog feedback:** Explore displays accessible loading skeletons, a persistent retry action after catalog request failures, and separate filtered-empty and genuinely-empty messages. A photographer receives a studio link; a signed-out visitor can start photographer registration.
-- **Production sample catalog:** `seed_public_catalog` idempotently publishes the bundled generated demo photos under an existing photographer account. It only reports a dry run until `--apply` is passed and does not create accounts or change roles.
 
 ## Recommended next steps, in order
 
-### 1. Deploy and run the sample catalog command
+### 1. Deploy and verify the empty catalog
 
-Push and deploy the backend and frontend source to their separate Git repositories. Confirm `/healthz` reports `200`, then run the documented `seed_public_catalog` dry run and apply it for an existing photographer account to populate the public catalog. Confirm the frontend build has the correct `VBW_API_ORIGIN` and that CORS/CSRF origins exactly match the deployed frontend domain.
+Push and deploy the backend and frontend source to their separate Git repositories. Confirm `/healthz` reports `200`, register a real photographer account, and verify that the public catalog remains empty until that account uploads and an administrator approves a listing. Confirm the frontend build has the correct `VBW_API_ORIGIN` and that CORS/CSRF origins exactly match the deployed frontend domain.
 
 ### 2. Add deployment checks to CI
 
@@ -58,7 +57,7 @@ The current Render backend is on a Free instance, which can spin down and add 50
 - Confirm media previews load from the expected Cloudinary account and private/original media still requires application authorization.
 - Check Render deploy logs and live browser flows after both repositories finish deploying.
 - Confirm the backend Docker build log includes successful verification for both `u2netp.onnx` and `super-resolution-10.onnx`; then retry 3× neural super-resolution and neural background segmentation.
-- In Render Shell, run `python manage.py seed_public_catalog --creator-email <photographer-email>` first, inspect the count, then add `--apply` to publish generated sample listings.
+- Confirm there are no demo accounts or sample listings in the production catalog.
 - Verify one real upload in Cloudinary and confirm its preview and original remain available after a backend redeploy.
 - On Render Free, set `RESEND_API_KEY` and a verified `DEFAULT_FROM_EMAIL`; then test registration OTP and email-change OTP end to end.
 - Verify catalog retry, registration/login, upload, cart, checkout, and payment retry on the deployed frontend. Record provider failures with their `X-Request-ID`.

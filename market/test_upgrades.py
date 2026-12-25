@@ -1,12 +1,11 @@
 import base64, hashlib, hmac, io, struct, tempfile, time
+import re
 from decimal import Decimal
-from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
 from urllib.parse import unquote
 from uuid import uuid4
 from PIL import Image
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.files.base import ContentFile
@@ -14,6 +13,7 @@ from django.test import TestCase,override_settings
 from rest_framework.test import APIClient
 from .models import Category,Photo,Profile,Order,License,Payment,Review,Payout,Coupon
 from .ai import available,image_embedding,text_embeddings
+from .tests.image_factory import jpeg_fixture
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class UpgradedMarketplaceTests(TestCase):
@@ -112,10 +112,10 @@ class UpgradedMarketplaceTests(TestCase):
 
     def test_email_verification_reset_and_totp(self):
         c=APIClient()
-        data={'email':'new@example.test','name':'New','password':'TestPassword!2026','role':'customer'}
-        self.assertEqual(c.post('/api/auth/register',data,format='json').status_code,201)
-        token=unquote(mail.outbox[-1].body.split('/#verify/',1)[1].strip())
-        self.assertEqual(c.post('/api/auth/verify',{'token':token},format='json').status_code,200)
+        data={'email':'new@example.test','name':'New','password':'TestPassword!2026','confirm_password':'TestPassword!2026','role':'customer'}
+        self.assertEqual(c.post('/api/auth/register',data,format='json').status_code,200)
+        otp=re.search(r'\b(\d{6})\b',mail.outbox[-1].body).group(1)
+        self.assertEqual(c.post('/api/auth/register/verify',{'email_otp':otp},format='json').status_code,201)
         self.assertTrue(Profile.objects.get(user__email=data['email']).email_verified)
         self.assertEqual(c.post('/api/auth/reset/request',{'email':data['email']},format='json').status_code,200)
         uid,token=mail.outbox[-1].body.split('/#reset/',1)[1].strip().split('/')
@@ -126,15 +126,16 @@ class UpgradedMarketplaceTests(TestCase):
         def code(s):
             digest=hmac.new(secret,struct.pack('>Q',s),hashlib.sha1).digest();off=digest[-1]&15;return f'{(struct.unpack(">I",digest[off:off+4])[0]&0x7fffffff)%1000000:06d}'
         self.assertEqual(c.post('/api/auth/2fa/enable',{'code':code(step)},format='json').status_code,200)
-        c.logout();self.assertEqual(c.post('/api/auth/login',{'email':data['email'],'password':new},format='json').status_code,400)
+        c.logout();login=c.post('/api/auth/login',{'email':data['email'],'password':new},format='json');self.assertEqual(login.status_code,200);self.assertTrue(login.data['totp_required'])
         self.assertEqual(c.post('/api/auth/login',{'email':data['email'],'password':new,'code':code(step+1)},format='json').status_code,200)
 
     @skipUnless(available(),'CLIP model weights are optional in a fresh source checkout')
-    def test_actual_clip_cross_modal_retrieval(self):
+    def test_actual_clip_cross_modal_retrieval_uses_synthetic_images(self):
         import numpy as np
-        root=Path(settings.BASE_DIR)/'demo_assets'
-        with Image.open(root/'leopard.jpg') as a,Image.open(root/'coast.jpg') as b:
+        with Image.open(io.BytesIO(jpeg_fixture('forest'))) as a,Image.open(io.BytesIO(jpeg_fixture('coast'))) as b:
             images=[image_embedding(a),image_embedding(b)]
-        query=text_embeddings(['a snow leopard animal in mountains'])[0]
-        self.assertEqual(len(query),512)
+        query=text_embeddings(['a green forest with leafy trees'])[0]
+        self.assertTrue(all(vector.shape==(512,) for vector in images))
+        self.assertTrue(all(np.isfinite(vector).all() for vector in images))
+        self.assertTrue(all(abs(float(np.linalg.norm(vector))-1)<1e-5 for vector in images))
         self.assertGreater(float(np.dot(query,images[0])),float(np.dot(query,images[1])))

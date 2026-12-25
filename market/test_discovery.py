@@ -2,11 +2,9 @@ import io,tempfile
 from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
-from pathlib import Path
 from unittest import skipUnless
 import numpy as np
 from PIL import Image
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -16,6 +14,7 @@ from rest_framework.test import APIClient
 from .models import Category,Photo,Profile,PhotoView,Order,Competition,CompetitionEntry,CompetitionVote,PhotographyService,Booking,Collection,MembershipPurchase,RiskEvent,PhotoRequest
 from .ai import available,image_embedding
 from .discovery import read_image,dhash,quality,translate_query,matches_for
+from .tests.image_factory import jpeg_fixture
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',ALLOW_SIMULATED_PAYMENTS=True)
 class DiscoveryCommunityTests(TestCase):
@@ -34,20 +33,20 @@ class DiscoveryCommunityTests(TestCase):
         return Photo.objects.create(owner=owner,category=category,title=title,description='Demo '+title,price=Decimal('100'),original=ContentFile(raw,name='sample.jpg'),preview=ContentFile(raw,name='sample-preview.jpg'),width=400,height=300,status='approved',rights_confirmed=True,embedding=vector+[0.]*(512-len(vector)),location_name='Example place',latitude=Decimal('19.07'),longitude=Decimal('72.87'))
 
     def test_image_quality_hash_and_hindi_query(self):
-        raw=Path(settings.BASE_DIR)/'demo_assets'/'leopard.jpg';upload=SimpleUploadedFile('reference.jpg',raw.read_bytes());img,digest=read_image(upload);metrics=quality(img)
+        raw=jpeg_fixture('forest');upload=SimpleUploadedFile('reference.jpg',raw);img,digest=read_image(upload);metrics=quality(img)
         self.assertTrue(0<=metrics['overall']<=100);self.assertGreater(metrics['sharpness'],0);self.assertEqual(len(dhash(img)),16)
         self.forest.file_hash=digest;self.forest.perceptual_hash=dhash(img);self.forest.save(update_fields=['file_hash','perceptual_hash'])
         m=matches_for(digest,dhash(img),[],[self.forest]);self.assertEqual(m[0]['kind'],'exact')
         self.assertIn('snow leopard',translate_query('हिम तेंदुआ बर्फ में'))
-        self.client.force_login(self.creator);r=self.client.post('/api/discovery/analyze',{'image':SimpleUploadedFile('reference.jpg',raw.read_bytes()),'category':self.nature.id},format='multipart');self.assertEqual(r.status_code,200,r.data);self.assertEqual(r.data['duplicates'][0]['kind'],'exact');self.assertIn('price',r.data['suggestion'])
+        self.client.force_login(self.creator);r=self.client.post('/api/discovery/analyze',{'image':SimpleUploadedFile('reference.jpg',raw),'category':self.nature.id},format='multipart');self.assertEqual(r.status_code,200,r.data);self.assertEqual(r.data['duplicates'][0]['kind'],'exact');self.assertIn('price',r.data['suggestion'])
 
     @skipUnless(available(),'Local CLIP model files required')
     def test_actual_reverse_image_retrieval(self):
-        root=Path(settings.BASE_DIR)/'demo_assets'
-        for photo,name in [(self.forest,'leopard.jpg'),(self.building,'coast.jpg')]:
-            with Image.open(root/name) as img:photo.embedding=image_embedding(img).tolist()
+        forest=jpeg_fixture('forest');coast=jpeg_fixture('coast')
+        for photo,raw in [(self.forest,forest),(self.building,coast)]:
+            with Image.open(io.BytesIO(raw)) as img:photo.embedding=image_embedding(img).tolist()
             photo.save(update_fields=['embedding'])
-        reply=self.client.post('/api/discovery/reverse',{'image':SimpleUploadedFile('query.jpg',(root/'leopard.jpg').read_bytes())},format='multipart');self.assertEqual(reply.status_code,200,reply.data);self.assertEqual(reply.data['results'][0]['id'],self.forest.id);self.assertGreater(reply.data['results'][0]['similarity'],99)
+        reply=self.client.post('/api/discovery/reverse',{'image':SimpleUploadedFile('query.jpg',forest)},format='multipart');self.assertEqual(reply.status_code,200,reply.data);self.assertEqual(reply.data['results'][0]['id'],self.forest.id);self.assertGreater(reply.data['results'][0]['similarity'],99)
 
     def test_map_recommendation_follow_and_privacy(self):
         self.building.status='pending';self.building.save(update_fields=['status']);self.assertEqual(len(self.client.get('/api/discovery/map').data),2)

@@ -35,18 +35,11 @@ For persistent user image uploads, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_
 
 The production Docker build downloads the pinned `u2netp.onnx` and `super-resolution-10.onnx` weights into `/app/models` and verifies SHA-256 before completing. This keeps neural background removal and 3× super-resolution available on Render without committing model binaries. The production Compose overlay uses the models baked into the image; it does not mount an empty host model folder over them. Rebuild/redeploy the backend after changing the Dockerfile.
 
-### Seed an initial public catalog safely
+The catalog starts empty. Register accounts and upload photographs through the normal application workflow; no demo accounts, sample listings, or shared demo passwords are provisioned.
 
-The local `seed_demo` command creates accounts with shared demo passwords and is for isolated development only. Do not run it against a public production database. To publish the bundled generated sample images in production, first create or select a real photographer account, then run this idempotent command in the Render Shell. It creates no users, changes no roles, and writes nothing unless `--apply` is supplied:
+Authentication uses Django database-backed sessions and CSRF-protected requests, not JWT. Registration and email changes require email OTP; password login does not, while optional authenticator 2FA remains available. Registration and password recovery require 12-character passwords and Django's common, numeric, and account-similarity checks. Password recovery uses a time-limited reset link. Production uses secure cookies, HTTPS redirect/HSTS defaults, per-IP auth throttles, PostgreSQL indexes for common catalog/history queries, and connection health checks. `WAITRESS_THREADS` controls API concurrency (default 4). For paid Render SMTP deployments, set `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `DEFAULT_FROM_EMAIL`. For Render Free, set `RESEND_API_KEY` and a Resend-verified `DEFAULT_FROM_EMAIL` instead.
 
-```sh
-python manage.py seed_public_catalog --creator-email photographer@example.com
-python manage.py seed_public_catalog --creator-email photographer@example.com --apply
-```
-
-The bundled images are marked as generated demonstration photographs, and this command publishes them as approved listings. Confirm the creator account and sample content before applying. If Cloudinary is configured, new original and preview files are stored there; otherwise they use the configured media storage backend.
-
-Authentication uses Django database-backed sessions and CSRF-protected requests, not JWT. Registration and email changes require email OTP; password login does not, while optional authenticator 2FA remains available. Password recovery uses a time-limited reset link. Production uses secure cookies, HTTPS redirect/HSTS defaults, per-IP auth throttles, PostgreSQL indexes for common catalog/history queries, and connection health checks. `WAITRESS_THREADS` controls API concurrency (default 4). For paid Render SMTP deployments, set `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `DEFAULT_FROM_EMAIL`. For Render Free, set `RESEND_API_KEY` and a Resend-verified `DEFAULT_FROM_EMAIL` instead.
+See [`docs/SECURITY.md`](docs/SECURITY.md) for upload and payment controls, production configuration requirements, and security verification commands.
 
 The API origin used by the frontend is configured at frontend build time through `VBW_API_ORIGIN`.
 

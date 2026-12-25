@@ -21,7 +21,12 @@ if database_url:
     DATABASES = {'default': {'ENGINE': 'django.db.backends.postgresql', 'NAME': unquote(database.path.lstrip('/')), 'USER': unquote(database.username or ''), 'PASSWORD': unquote(database.password or ''), 'HOST': database.hostname or '', 'PORT': database.port or 5432, 'CONN_MAX_AGE': 60, 'CONN_HEALTH_CHECKS': True, 'OPTIONS': {'sslmode': 'require'}}}
 else:
     DATABASES = {'default':{'ENGINE':'django.db.backends.postgresql','NAME':os.getenv('POSTGRES_DB','viewbyworld'),'USER':os.getenv('POSTGRES_USER','viewbyworld'),'PASSWORD':os.getenv('POSTGRES_PASSWORD','viewbyworld_dev'),'HOST':os.getenv('POSTGRES_HOST','127.0.0.1'),'PORT':os.getenv('POSTGRES_PORT','5432')}}
-AUTH_PASSWORD_VALIDATORS = [{'NAME':'django.contrib.auth.password_validation.MinimumLengthValidator','OPTIONS':{'min_length':6}}]
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME':'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME':'django.contrib.auth.password_validation.MinimumLengthValidator','OPTIONS':{'min_length':12}},
+    {'NAME':'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME':'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
 TIME_ZONE = 'Asia/Kolkata'
 USE_TZ = True
 STATIC_URL = '/static/'
