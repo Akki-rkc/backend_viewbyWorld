@@ -3,7 +3,7 @@
 import logging
 
 from django.http import JsonResponse
-from rest_framework.exceptions import exception_handler as drf_exception_handler
+from rest_framework.views import exception_handler as drf_exception_handler
 from rest_framework.response import Response
 
 
