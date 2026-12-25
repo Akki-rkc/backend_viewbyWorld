@@ -37,7 +37,13 @@ SESSION_COOKIE_SAMESITE = CSRF_COOKIE_SAMESITE = 'None' if not DEBUG else 'Lax'
 DATA_UPLOAD_MAX_MEMORY_SIZE = 12*1024*1024
 PUBLIC_APP_URL = os.getenv('PUBLIC_APP_URL','http://127.0.0.1:8000')
 CORS_ALLOWED_ORIGINS = (os.getenv('CORS_ALLOWED_ORIGINS') or PUBLIC_APP_URL).split(',')
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND','django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend')
+RESEND_API_KEY = os.getenv('RESEND_API_KEY','').strip()
+RESEND_TIMEOUT = int(os.getenv('RESEND_TIMEOUT','12'))
+# Prefer Resend when its API key is present. Its HTTPS API works on Render Free,
+# where outbound SMTP ports are blocked. Without a key, retain the existing local
+# console and production SMTP defaults.
+EMAIL_BACKEND = ('market.email_backends.ResendEmailBackend' if RESEND_API_KEY else os.getenv('EMAIL_BACKEND','django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend'))
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT','12'))
 EMAIL_HOST = os.getenv('EMAIL_HOST','localhost' if DEBUG else 'smtp.gmail.com')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT','587'))
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER','')
