@@ -38,4 +38,4 @@ Render's Health Check Path should be `/healthz`. It performs a small PostgreSQL 
 
 For a self-hosted single backend stack, copy `.env.production.example` to `.env.production`, fill the secret values, and run `docker compose -f compose.yaml -f compose.production.yaml up --build -d` behind a TLS proxy. The Compose overlay runs the API, worker, scheduler, PostgreSQL, and Redis.
 
-For the current production roadmap and operational follow-ups, see [`../docs/PRODUCTION_ROADMAP.md`](../docs/PRODUCTION_ROADMAP.md).
+For the current production roadmap and operational follow-ups, see [`docs/PRODUCTION_ROADMAP.md`](docs/PRODUCTION_ROADMAP.md).
