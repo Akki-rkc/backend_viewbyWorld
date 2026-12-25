@@ -10,6 +10,8 @@ if not DEBUG and (not os.getenv('DJANGO_SECRET_KEY') or len(SECRET_KEY) < 50):
     raise ImproperlyConfigured('Production requires a generated DJANGO_SECRET_KEY of at least 50 characters.')
 INSTALLED_APPS = ['django.contrib.admin','django.contrib.auth','django.contrib.contenttypes','django.contrib.sessions','django.contrib.messages','django.contrib.staticfiles','rest_framework','market']
 MIDDLEWARE = ['django.middleware.security.SecurityMiddleware','django.contrib.sessions.middleware.SessionMiddleware','django.middleware.common.CommonMiddleware','django.middleware.csrf.CsrfViewMiddleware','django.contrib.auth.middleware.AuthenticationMiddleware','django.contrib.messages.middleware.MessageMiddleware','django.middleware.clickjacking.XFrameOptionsMiddleware']
+# Keep CORS outermost so even security redirects and error responses carry CORS headers.
+MIDDLEWARE.insert(0, 'market.middleware.ApiCorsMiddleware')
 ROOT_URLCONF = 'config.urls'
 TEMPLATES = [{'BACKEND':'django.template.backends.django.DjangoTemplates','APP_DIRS':True,'OPTIONS':{'context_processors':['django.template.context_processors.request','django.contrib.auth.context_processors.auth','django.contrib.messages.context_processors.messages']}}]
 database_url = os.getenv('DATABASE_URL', '')
@@ -34,6 +36,7 @@ SESSION_COOKIE_AGE = int(os.getenv('SESSION_COOKIE_AGE','604800'))
 SESSION_COOKIE_SAMESITE = CSRF_COOKIE_SAMESITE = 'None' if not DEBUG else 'Lax'
 DATA_UPLOAD_MAX_MEMORY_SIZE = 12*1024*1024
 PUBLIC_APP_URL = os.getenv('PUBLIC_APP_URL','http://127.0.0.1:8000')
+CORS_ALLOWED_ORIGINS = (os.getenv('CORS_ALLOWED_ORIGINS') or PUBLIC_APP_URL).split(',')
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND','django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend')
 EMAIL_HOST = os.getenv('EMAIL_HOST','localhost' if DEBUG else 'smtp.gmail.com')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT','587'))
@@ -91,6 +94,5 @@ if os.getenv('DJANGO_TRUST_PROXY_HTTPS','0' if DEBUG else '1') == '1':
 if os.getenv('VBW_TEST_DB'):
     DATABASES['default']['TEST'] = {'NAME':os.environ['VBW_TEST_DB']}
 if not DEBUG:
-    MIDDLEWARE.insert(2, 'market.middleware.ApiCorsMiddleware')
     MIDDLEWARE.insert(1,'whitenoise.middleware.WhiteNoiseMiddleware')
 VBW_ASYNC_INDEXING = os.getenv('VBW_ASYNC_INDEXING','0') == '1'

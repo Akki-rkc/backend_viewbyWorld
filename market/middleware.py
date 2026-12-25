@@ -1,4 +1,4 @@
-import os
+from django.conf import settings
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 
@@ -10,7 +10,7 @@ class ApiCorsMiddleware:
         self.get_response = get_response
         self.allowed_origins = {
             origin.strip().rstrip('/')
-            for origin in os.getenv('CORS_ALLOWED_ORIGINS', '').split(',')
+            for origin in settings.CORS_ALLOWED_ORIGINS
             if origin.strip()
         }
 
