@@ -25,6 +25,7 @@ Set these environment variables in Render:
 - `CORS_ALLOWED_ORIGINS` to the exact frontend origin, including `https://`
 - `CSRF_TRUSTED_ORIGINS` to that same exact frontend origin
 - `PUBLIC_APP_URL` to the frontend URL
+- `DJANGO_SSL_REDIRECT=0` on Render (Render redirects public HTTP to HTTPS at its edge)
 
 `CORS_ALLOWED_ORIGINS` may list comma-separated exact frontend origins; if omitted or empty, the backend uses `PUBLIC_APP_URL`. CORS middleware runs before Django's security middleware so allowed frontend requests also receive CORS headers on redirects and error responses. After changing these variables, save/redeploy the backend service.
 
@@ -38,6 +39,6 @@ The API origin used by the frontend is configured at frontend build time through
 
 Render's Health Check Path should be `/healthz`. It performs a small PostgreSQL readiness query and returns HTTP 503 when the database is unreachable. Public catalog caching and common query indexes reduce repeated work; approved watermarked previews can be served from Cloudinary's transformed CDN URLs. Keep the original-download and private-gallery routes behind the API authorization checks.
 
-For a self-hosted single backend stack, copy `.env.production.example` to `.env.production`, fill the secret values, and run `docker compose -f compose.yaml -f compose.production.yaml up --build -d` behind a TLS proxy. The Compose overlay runs the API, worker, scheduler, PostgreSQL, and Redis.
+For a self-hosted single backend stack, copy `.env.production.example` to `.env.production`, fill the secret values, and run `docker compose -f compose.yaml -f compose.production.yaml up --build -d` behind a TLS proxy. If that proxy does not redirect public HTTP itself, set `DJANGO_SSL_REDIRECT=1` and keep `DJANGO_TRUST_PROXY_HTTPS=1`. The Compose overlay runs the API, worker, scheduler, PostgreSQL, and Redis.
 
 For the current production roadmap and operational follow-ups, see [`docs/PRODUCTION_ROADMAP.md`](docs/PRODUCTION_ROADMAP.md).

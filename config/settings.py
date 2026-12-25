@@ -84,7 +84,9 @@ elif os.getenv('AWS_STORAGE_BUCKET_NAME'):
         'default':{'BACKEND':'storages.backends.s3.S3Storage','OPTIONS':{'bucket_name':os.environ['AWS_STORAGE_BUCKET_NAME'],'endpoint_url':os.getenv('AWS_S3_ENDPOINT_URL') or None,'region_name':os.getenv('AWS_REGION') or None,'default_acl':None,'file_overwrite':False}},
         'staticfiles':{'BACKEND':'django.contrib.staticfiles.storage.StaticFilesStorage'},
     }
-SECURE_SSL_REDIRECT = os.getenv('DJANGO_SSL_REDIRECT','0' if DEBUG else '1') == '1'
+# Render terminates TLS and redirects public HTTP at its edge. Avoid a second
+# app-level redirect loop unless a self-hosted proxy explicitly requires it.
+SECURE_SSL_REDIRECT = os.getenv('DJANGO_SSL_REDIRECT','0') == '1'
 SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS','0' if DEBUG else '31536000'))
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
