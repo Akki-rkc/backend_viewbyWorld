@@ -1,6 +1,6 @@
 # View By World: production status and improvement roadmap
 
-Updated: 24 December 2026
+Updated: 25 December 2026
 
 This document records the production-oriented changes currently present in the source and the next improvements that would make the marketplace more reliable under real traffic. “Implemented” means code exists in this workspace; it does not mean the change has been pushed to GitHub or deployed to Render.
 
@@ -15,12 +15,14 @@ This document records the production-oriented changes currently present in the s
 - **Runtime concurrency:** the Waitress thread count is configurable with `WAITRESS_THREADS` (default `4`). PostgreSQL connections configured through `DATABASE_URL` use connection health checks.
 - **User feedback and CSRF recovery:** success and error notices disappear after three seconds and can be dismissed immediately. API failures show returned validation details where available and clearer fallbacks for offline/network, expired session, permission, missing item, rate limiting, and server errors. The frontend bootstraps a missing CSRF token and retries once after a response that Django identifies as a stale/missing CSRF token.
 - **Authentication protections:** Django session authentication, CSRF protection, secure production cookies, email OTP for registration and email changes, optional authenticator 2FA, and per-IP authentication throttles are already present. The app does not use JWT.
+- **Cold-start and catalog feedback:** Explore displays accessible loading skeletons, a persistent retry action after catalog request failures, and separate filtered-empty and genuinely-empty messages. A photographer receives a studio link; a signed-out visitor can start photographer registration.
+- **Production sample catalog:** `seed_public_catalog` idempotently publishes the bundled generated demo photos under an existing photographer account. It only reports a dry run until `--apply` is passed and does not create accounts or change roles.
 
 ## Recommended next steps, in order
 
-### 1. Deploy and verify the current changes
+### 1. Deploy and run the sample catalog command
 
-Push the backend and frontend source to their separate Git repositories. Let Render deploy both, confirm `/healthz` reports `200`, then verify registration/email OTP, sign-in, photo browse/detail, checkout and image upload against the deployed services. Confirm the frontend build has the correct `VBW_API_ORIGIN` and that CORS/CSRF origins exactly match the deployed frontend domain. Review Render logs for migration or storage errors.
+Push and deploy the backend and frontend source to their separate Git repositories. Confirm `/healthz` reports `200`, then run the documented `seed_public_catalog` dry run and apply it for an existing photographer account to populate the public catalog. Confirm the frontend build has the correct `VBW_API_ORIGIN` and that CORS/CSRF origins exactly match the deployed frontend domain.
 
 ### 2. Add deployment checks to CI
 
@@ -46,6 +48,8 @@ Use a verified production email sender, protect Cloudinary and payment secrets i
 
 The marketplace still needs account-specific deployment verification. Several advanced experiences are explicitly simulations or heuristic tools (for example, simulated payouts, CSS 3D exhibition, image quality estimation and copyright candidate matching). The current code does not provide a formal uptime/SLO target, automated alerting, tested disaster-recovery process, or load-test results. Treat these as remaining operational work before making public availability or scale claims.
 
+The current Render backend is on a Free instance, which can spin down and add 50 seconds or more to the first request after inactivity. The frontend retry state helps a failed request recover, but it cannot remove that platform cold-start delay. Live OTP delivery must use a sender reachable from Render; Gmail SMTP is blocked on Render Free, so configure a Resend key and verified sender before treating email verification as production-ready. Cloudinary integration is implemented; validate a real upload and redeploy persistence with the configured account before relying on it for uploads.
+
 ## Deployment checklist
 
 - Backend Render Health Check Path: `/healthz`.
@@ -54,4 +58,8 @@ The marketplace still needs account-specific deployment verification. Several ad
 - Confirm media previews load from the expected Cloudinary account and private/original media still requires application authorization.
 - Check Render deploy logs and live browser flows after both repositories finish deploying.
 - Confirm the backend Docker build log includes successful verification for both `u2netp.onnx` and `super-resolution-10.onnx`; then retry 3× neural super-resolution and neural background segmentation.
+- In Render Shell, run `python manage.py seed_public_catalog --creator-email <photographer-email>` first, inspect the count, then add `--apply` to publish generated sample listings.
+- Verify one real upload in Cloudinary and confirm its preview and original remain available after a backend redeploy.
+- On Render Free, set `RESEND_API_KEY` and a verified `DEFAULT_FROM_EMAIL`; then test registration OTP and email-change OTP end to end.
+- Verify catalog retry, registration/login, upload, cart, checkout, and payment retry on the deployed frontend. Record provider failures with their `X-Request-ID`.
 - Do not commit environment files, API secrets, SMTP app passwords, database URLs or generated secret keys.

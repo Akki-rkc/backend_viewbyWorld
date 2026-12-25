@@ -35,11 +35,24 @@ For persistent user image uploads, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_
 
 The production Docker build downloads the pinned `u2netp.onnx` and `super-resolution-10.onnx` weights into `/app/models` and verifies SHA-256 before completing. This keeps neural background removal and 3× super-resolution available on Render without committing model binaries. The production Compose overlay uses the models baked into the image; it does not mount an empty host model folder over them. Rebuild/redeploy the backend after changing the Dockerfile.
 
+### Seed an initial public catalog safely
+
+The local `seed_demo` command creates accounts with shared demo passwords and is for isolated development only. Do not run it against a public production database. To publish the bundled generated sample images in production, first create or select a real photographer account, then run this idempotent command in the Render Shell. It creates no users, changes no roles, and writes nothing unless `--apply` is supplied:
+
+```sh
+python manage.py seed_public_catalog --creator-email photographer@example.com
+python manage.py seed_public_catalog --creator-email photographer@example.com --apply
+```
+
+The bundled images are marked as generated demonstration photographs, and this command publishes them as approved listings. Confirm the creator account and sample content before applying. If Cloudinary is configured, new original and preview files are stored there; otherwise they use the configured media storage backend.
+
 Authentication uses Django database-backed sessions and CSRF-protected requests, not JWT. Registration and email changes require email OTP; password login does not, while optional authenticator 2FA remains available. Password recovery uses a time-limited reset link. Production uses secure cookies, HTTPS redirect/HSTS defaults, per-IP auth throttles, PostgreSQL indexes for common catalog/history queries, and connection health checks. `WAITRESS_THREADS` controls API concurrency (default 4). For paid Render SMTP deployments, set `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `DEFAULT_FROM_EMAIL`. For Render Free, set `RESEND_API_KEY` and a Resend-verified `DEFAULT_FROM_EMAIL` instead.
 
 The API origin used by the frontend is configured at frontend build time through `VBW_API_ORIGIN`.
 
 Render's Health Check Path should be `/healthz`. It performs a small PostgreSQL readiness query and returns HTTP 503 when the database is unreachable. Public catalog caching and common query indexes reduce repeated work; approved watermarked previews can be served from Cloudinary's transformed CDN URLs. Keep the original-download and private-gallery routes behind the API authorization checks.
+
+For a release verification, check `GET /healthz`, `GET /api/categories`, and `GET /api/photos?page=1&sort=relevance&mode=ai` from the deployed frontend origin. The API includes `X-Request-ID` on API responses; use that ID when matching a frontend server-error reference to Render logs. Keep browser DevTools open during the registration, upload, cart, checkout, and retry walkthrough to capture provider/network failures.
 
 For a self-hosted single backend stack, copy `.env.production.example` to `.env.production`, fill the secret values, and run `docker compose -f compose.yaml -f compose.production.yaml up --build -d` behind a TLS proxy. If that proxy does not redirect public HTTP itself, set `DJANGO_SSL_REDIRECT=1` and keep `DJANGO_TRUST_PROXY_HTTPS=1`. The Compose overlay runs the API, worker, scheduler, PostgreSQL, and Redis.
 
