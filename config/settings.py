@@ -12,6 +12,7 @@ INSTALLED_APPS = ['django.contrib.admin','django.contrib.auth','django.contrib.c
 MIDDLEWARE = ['django.middleware.security.SecurityMiddleware','django.contrib.sessions.middleware.SessionMiddleware','django.middleware.common.CommonMiddleware','django.middleware.csrf.CsrfViewMiddleware','django.contrib.auth.middleware.AuthenticationMiddleware','django.contrib.messages.middleware.MessageMiddleware','django.middleware.clickjacking.XFrameOptionsMiddleware']
 # Keep CORS outermost so even security redirects and error responses carry CORS headers.
 MIDDLEWARE.insert(0, 'market.middleware.ApiCorsMiddleware')
+MIDDLEWARE.insert(1, 'market.middleware.ApiRequestIdMiddleware')
 ROOT_URLCONF = 'config.urls'
 TEMPLATES = [{'BACKEND':'django.template.backends.django.DjangoTemplates','APP_DIRS':True,'OPTIONS':{'context_processors':['django.template.context_processors.request','django.contrib.auth.context_processors.auth','django.contrib.messages.context_processors.messages']}}]
 database_url = os.getenv('DATABASE_URL', '')
@@ -27,7 +28,7 @@ STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR/'staticfiles'
 MEDIA_ROOT = BASE_DIR/'media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-REST_FRAMEWORK = {'DEFAULT_AUTHENTICATION_CLASSES':['rest_framework.authentication.SessionAuthentication'],'DEFAULT_PERMISSION_CLASSES':['rest_framework.permissions.IsAuthenticated'],'DEFAULT_PAGINATION_CLASS':'rest_framework.pagination.PageNumberPagination','PAGE_SIZE':24,'NUM_PROXIES':1,'DEFAULT_THROTTLE_RATES':{'auth_login':'10/minute','auth_register':'5/hour','auth_otp':'8/minute','auth_password_reset':'5/hour','auth_email_change':'5/hour'}}
+REST_FRAMEWORK = {'DEFAULT_AUTHENTICATION_CLASSES':['rest_framework.authentication.SessionAuthentication'],'DEFAULT_PERMISSION_CLASSES':['rest_framework.permissions.IsAuthenticated'],'DEFAULT_PAGINATION_CLASS':'rest_framework.pagination.PageNumberPagination','PAGE_SIZE':24,'EXCEPTION_HANDLER':'market.api_errors.api_exception_handler','NUM_PROXIES':1,'DEFAULT_THROTTLE_RATES':{'auth_login':'10/minute','auth_register':'5/hour','auth_otp':'8/minute','auth_password_reset':'5/hour','auth_email_change':'5/hour'}}
 CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS','http://localhost:4200,http://127.0.0.1:4200').split(',')
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_HTTPONLY = True
